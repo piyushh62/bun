@@ -291,7 +291,7 @@ impl<'a> Cmd<'a> {
                     // `name_and_args` atom is a `.simple == .cmd_subst`, stash
                     // `e.out_exit_code` so an empty-argv command consisting
                     // only of `$(cmd)` propagates `cmd`'s exit code via the
-                    // empty-argv0 branch in `transition_to_exec` (POSIX: "if
+                    // empty-argv branch in `transition_to_exec` (POSIX: "if
                     // there is no command name, but the command contained a
                     // command substitution, the command shall complete with
                     // the exit status of the last command substitution
@@ -350,16 +350,15 @@ impl<'a> Cmd<'a> {
     /// Resolves argv[0] to a builtin or falls through to subprocess spawn
     /// (still gated).
     fn transition_to_exec(interp: &mut Interpreter, this: NodeId) -> Yield {
-        // Empty/null argv[0] → exit
-        // with the exit code from a sole command-substitution (stashed by
-        // `child_done` from `Expansion::out_exit_code`), else 0.
         let me = interp.as_cmd(this);
-        let first_arg = me.args.first().map_or(&b""[..], |a| trim_suffix(a, b"\0"));
-        if first_arg.is_empty() {
+        // A substitution can leave no words and supply its own status.
+        // A quoted empty word is still a command name and must go through lookup.
+        let Some(first) = me.args.first() else {
             let exit = me.exit_code.unwrap_or(0);
             let parent = me.base.parent;
             return interp.child_done(parent, this, exit);
-        }
+        };
+        let first_arg = trim_suffix(first, b"\0");
 
         if let Some(kind) = BuiltinKind::from_argv0(first_arg) {
             log!("Cmd {} exec builtin={:?}", this, kind);

@@ -938,6 +938,18 @@ describe("bunshell", () => {
   });
 
   describe("empty_expansion", () => {
+    TestBuilder.command`${""} test && echo unexpected`
+      .exitCode(1)
+      .stderr("bun: command not found: \n")
+      .runAsTest("an empty interpolated command fails before &&");
+    TestBuilder.command`"" test || echo fallback`
+      .stderr("bun: command not found: \n")
+      .stdout("fallback\n")
+      .runAsTest("a quoted empty command triggers ||");
+    TestBuilder.command`if ${""} check; then echo yes; else echo no; fi`
+      .stderr("bun: command not found: \n")
+      .stdout("no\n")
+      .runAsTest("an empty command takes the else branch");
     TestBuilder.command`$(exit 0) && echo hi`.stdout("hi\n").runAsTest("empty command subst");
     TestBuilder.command`$(exit 1) && echo hi`.exitCode(1).runAsTest("empty command subst 2");
     TestBuilder.command`FOO="" $FOO`.runAsTest("empty var");
