@@ -3530,6 +3530,18 @@ __attribute__((minsize)) static void overrideLoadedModuleExports(Zig::GlobalObje
                 names.append(name);
                 values.append(value);
             }
+            // CommonJS usually exposes module.exports itself as the default.
+            // Leave an independent __esModule default alone on a partial mock.
+            const auto& defaultName = JSC::Identifiers::defaultAtom();
+            if (loaded.commonJSModule && moduleNamespaceObject && !names.contains(defaultName)) {
+                auto original = loaded.commonJSModule->getDirect(vm, Bun::builtinNames(vm).exportsPublicName());
+                auto binding = findExportVariable(globalObject, moduleNamespaceObject, defaultName);
+                RETURN_IF_EXCEPTION(scope, values.overflowCheckNotNeeded());
+                if (original && binding.environment && binding.environment->readVariable(vm, binding.offset) == original) {
+                    names.append(defaultName);
+                    values.append(exports);
+                }
+            }
         }
         if (values.hasOverflowed()) [[unlikely]] {
             throwOutOfMemoryError(globalObject, scope);

@@ -288,6 +288,28 @@ test("a factory promise still pending on return patches an already-imported ES m
   expect((await import(path)).a()).toBe("mocked-a");
 });
 
+test("a partial mock updates a loaded CommonJS module's synthetic default only", async () => {
+  using dir = tempDir("mock-module-cjs-default", {
+    "plain.cjs": `module.exports = { value: "real" };`,
+    "marked.cjs": `module.exports = { __esModule: true, default: "independent", value: "real" };`,
+    "explicit.cjs": `module.exports = { value: "real" };`,
+  });
+  const plain = join(String(dir), "plain.cjs");
+  const marked = join(String(dir), "marked.cjs");
+  const explicit = join(String(dir), "explicit.cjs");
+  const ns = await import(plain);
+  const markedNs = await import(marked);
+  const explicitNs = await import(explicit);
+  mock.module(plain, () => ({ value: "mocked" }));
+  mock.module(marked, () => ({ value: "mocked" }));
+  mock.module(explicit, () => ({ default: "chosen", value: "mocked" }));
+  expect(ns.value).toBe("mocked");
+  expect(ns.default).toBe(require(plain));
+  expect(ns.default.value).toBe("mocked");
+  expect(markedNs.default).toBe("independent");
+  expect(explicitNs.default).toBe("chosen");
+});
+
 test("a factory promise still pending on return patches an already-required CommonJS module once it settles", async () => {
   using dir = tempDir("mock-module-pending-cjs", {
     "a.cjs": `exports.a = () => "real-a";`,
