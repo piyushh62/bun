@@ -47,6 +47,43 @@ function expectSameText(actual: string, expected: string) {
   expect(around(actual)).toBe(around(expected));
 }
 
+test.each(["GET", "HEAD"])("generated route errors do not inherit freshness headers (%s)", async method => {
+  using dir = tempDir("serve-cache-error", { "file.txt": "0123456789" });
+  const headers = {
+    ETag: '"v1"',
+    "Cache-Control": "public, max-age=3600",
+    Expires: "Thu, 01 Jan 2037 00:00:00 GMT",
+    Vary: "Accept-Encoding",
+  };
+  using server = Bun.serve({
+    port: 0,
+    routes: {
+      "/static": new Response("0123456789", { headers }),
+      "/file": new Response(Bun.file(join(String(dir), "file.txt")), { headers }),
+      "/custom": new Response(null, { status: 412, headers }),
+    },
+  });
+  async function check(path: string, request: Record<string, string>, status: number, keep: boolean) {
+    const res = await fetch(new URL(path, server.url), { method, headers: request });
+    await res.arrayBuffer();
+    expect(res.status).toBe(status);
+    expect(res.headers.get("etag")).toBe(headers.ETag);
+    expect(res.headers.get("vary")).toBe(headers.Vary);
+    expect(res.headers.get("cache-control")).toBe(keep ? headers["Cache-Control"] : null);
+    expect(res.headers.get("expires")).toBe(keep ? headers.Expires : null);
+  }
+  for (const path of ["/static", "/file"]) {
+    await check(path, { "If-Match": '"other"' }, 412, false);
+    await check(path, { "If-None-Match": headers.ETag }, 304, true);
+    await check(path, {}, 200, true);
+  }
+  await check("/custom", {}, 412, true);
+  if (method === "GET") {
+    await check("/file", { Range: "bytes=99-" }, 416, false);
+    await check("/file", { Range: "bytes=1-3" }, 206, true);
+  }
+});
+
 describe("Bun.file in serve routes", () => {
   let server: Server<undefined>;
   let tempDir: string;

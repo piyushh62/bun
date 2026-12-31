@@ -395,7 +395,7 @@ impl StaticRoute {
 
     fn render_metadata(&self, resp: AnyResponse) {
         write_status(resp, self.status_code);
-        write_route_headers(&self.headers, self.server.get(), resp);
+        write_route_headers(&self.headers, self.server.get(), resp, false);
     }
 
     pub(crate) fn on_with_method(self: RefPtr<Self>, method: Method, resp: AnyResponse) {
@@ -433,7 +433,7 @@ impl StaticRoute {
         req.set_yield(false);
         self.on_response_start();
         write_status(resp, status);
-        write_route_headers(&self.headers, self.server.get(), resp);
+        write_route_headers(&self.headers, self.server.get(), resp, status == 412);
         if !HTTPStatusText::is_null_body(status) {
             resp.write_header_int(b"Content-Length", 0);
         }

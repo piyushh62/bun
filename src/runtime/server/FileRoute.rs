@@ -58,7 +58,7 @@ fn headers_from(
 }
 
 /// The headers of a route's `Response`, and the server's Alt-Svc.
-pub(crate) fn write_route_headers(headers: &Headers, server: Option<AnyServer>, resp: AnyResponse) {
+pub(crate) fn write_route_headers(headers: &Headers, server: Option<AnyServer>, resp: AnyResponse, generated_error: bool) {
     use bun_http_types::ETag::HeaderEntryColumns;
     let entries = &headers.entries;
     let names: &[StringPointer] = entries.items_name();
@@ -67,10 +67,12 @@ pub(crate) fn write_route_headers(headers: &Headers, server: Option<AnyServer>, 
 
     debug_assert_eq!(names.len(), values.len());
     for (name, value) in names.iter().zip(values) {
-        resp.write_header(
-            &buf[name.offset as usize..][..name.length as usize],
-            &buf[value.offset as usize..][..value.length as usize],
-        );
+        let name = &buf[name.offset as usize..][..name.length as usize];
+        // Freshness belongs to the representation, not a failed precondition or range.
+        if generated_error && (name.eq_ignore_ascii_case(b"cache-control") || name.eq_ignore_ascii_case(b"expires")) {
+            continue;
+        }
+        resp.write_header(name, &buf[value.offset as usize..][..value.length as usize]);
     }
     write_alt_svc(server, resp);
 }
@@ -200,8 +202,9 @@ impl FileRoute {
         Ok(None)
     }
 
-    fn write_headers(&self, resp: AnyResponse) {
-        write_route_headers(&self.headers, self.server.get(), resp);
+    fn write_headers(&self, resp: AnyResponse, status: u16) {
+        let generated_error = status != self.status_code && matches!(status, 412 | 416);
+        write_route_headers(&self.headers, self.server.get(), resp, generated_error);
 
         if !self.has_last_modified_header {
             // `Cell::take` then restore — `write_header` is a sync uWS buffer
@@ -349,7 +352,7 @@ impl FileRoute {
         req.set_yield(false);
 
         write_status(resp, status_code);
-        self.write_headers(resp);
+        self.write_headers(resp, status_code);
 
         // 1xx, 204 and 304 end at the blank line (RFC 9112 6.3). 205 and 412 need Content-Length: 0.
         if HTTPStatusText::is_null_body(status_code) && status_code != 205 {
