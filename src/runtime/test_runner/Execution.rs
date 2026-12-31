@@ -102,6 +102,7 @@ pub(crate) struct ConcurrentGroup {
     next_sequence_index: Cell<usize>,
     executing: Cell<bool>,
     remaining_incomplete_entries: Cell<usize>,
+    active_attempts: Cell<usize>,
     /// used by beforeAll to skip directly to afterAll if it fails
     pub(crate) failure_skip_to: usize,
     /// Like `ExecutionSequence::pending_matchers`, for matchers whose calling sequence isn't known.
@@ -115,6 +116,7 @@ impl ConcurrentGroup {
             sequence_end,
             executing: Cell::new(false),
             remaining_incomplete_entries: Cell::new(sequence_end - sequence_start),
+            active_attempts: Cell::new(0),
             failure_skip_to: next_index,
             next_sequence_index: Cell::new(0),
             pending_matchers: Cell::new(0),
@@ -647,7 +649,10 @@ impl Execution {
         }
 
         if sequence.active_entry.get().is_none() {
-            // just completed the sequence
+            // Release the attempt before retries and repeats reset started_at.
+            if !sequence.started_at.get().eql(&Timespec::EPOCH) {
+                group.active_attempts.update(|count| count - 1);
+            }
             sequence.flip_fails(buntest);
             let test_failed = sequence.result.get().is_fail();
             let test_passed = sequence.result.get().is_pass(PendingIs::PendingIsPass);
@@ -694,13 +699,15 @@ impl Execution {
         }
     }
 
-    fn on_sequence_started(buntest: &BunTest, global_this: &JSGlobalObject, sequence: &ExecutionSequence) {
+    fn on_sequence_started(buntest: &BunTest, global_this: &JSGlobalObject, sequence: &ExecutionSequence, group: &ConcurrentGroup) {
         let test = sequence.test(buntest);
         if test.is_some_and(|entry| !entry.callback.is_some()) {
             return;
         }
 
         sequence.started_at.set(Timespec::now_force_real_time());
+        let overlaps = group.active_attempts.get() != 0;
+        group.active_attempts.update(|count| count + 1);
 
         if let Some(entry) = test {
             scoped_log!(
@@ -709,7 +716,7 @@ impl Execution {
                 // `BStr`'s `Debug` impl quotes and escapes for display.
                 bstr::BStr::new(entry.base.name.as_deref().unwrap_or(b"(unnamed)"))
             );
-            super::vi_utils::before_each_attempt(global_this, entry.calling);
+            super::vi_utils::before_each_attempt(global_this, entry.calling, overlaps);
 
             if entry.base.test_id_for_debugger.get() != 0 {
                 if let Some(debugger) = VirtualMachine::get().debugger.get() {
@@ -1122,7 +1129,7 @@ fn step_sequence_one(
     sequence.executing.set(true);
     // The first entry becomes active again after its fixture setup entries, so `started_at` guards against a second start.
     if Some(next_id) == sequence.first_entry && sequence.started_at.get().eql(&Timespec::EPOCH) {
-        Execution::on_sequence_started(buntest, global_this, sequence);
+        Execution::on_sequence_started(buntest, global_this, sequence, group);
     }
     Execution::on_entry_started(next_entry, next_item);
     if next_item.added_in_phase == AddedInPhase::Preload {

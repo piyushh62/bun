@@ -860,6 +860,33 @@ describe.concurrent("vi.setConfig", () => {
   });
 
   describe("the options that reset mocks and stubs before each test", () => {
+    test("an overlapping extended test preserves calls until the next serial test", async () => {
+      const { stderr, exitCode } = await run(["test", "overlap.test.ts"], {
+        "overlap.test.ts": `
+          import { mock, test } from "bun:test";
+          const extended = test.extend({});
+          const started = Promise.withResolvers<void>();
+          const done = Promise.withResolvers<void>();
+          const fn = mock(() => 42);
+          extended.concurrent("owner", async ({ expect }) => {
+            fn();
+            await started.promise;
+            done.resolve();
+            expect(fn).toHaveBeenCalledTimes(1);
+          });
+          extended.concurrent("sibling", async () => {
+            started.resolve();
+            await done.promise;
+          });
+          extended.serial("next", ({ expect }) => expect(fn).toHaveBeenCalledTimes(0));
+        `,
+      });
+      expect({ results: results(stderr).sort(), exitCode }).toEqual({
+        results: ["(pass) next", "(pass) owner", "(pass) sibling"],
+        exitCode: 0,
+      });
+    });
+
     const file = (module: string, config = "") => `
       import { beforeAll, beforeEach, test, vi } from "${module}";
       ${config}

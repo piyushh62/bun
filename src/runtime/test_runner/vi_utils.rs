@@ -48,14 +48,15 @@ fn run(global: &JSGlobalObject, reset: Reset) {
     }));
 }
 
-pub(crate) fn before_each_attempt(global: &JSGlobalObject, calling: Calling) {
+pub(crate) fn before_each_attempt(global: &JSGlobalObject, calling: Calling, overlaps: bool) {
     JSMock__willRunTest(global);
     let Some(runner) = Jest::runner() else { return };
     let set = runner.vi_config.get().resets;
     let configured = runner.resets_before_each_test;
     for (index, &reset) in RESETS.iter().enumerate() {
-        // Vitest 5 clears mocks by default.
-        if set[index].or(configured[index]).unwrap_or_else(|| calling.is_vitest() && index == CLEAR_MOCKS) {
+        // Vitest's implicit clear is global and would erase a running sibling's calls.
+        // Explicit vi.setConfig and bunfig options still take precedence.
+        if set[index].or(configured[index]).unwrap_or_else(|| !overlaps && calling.is_vitest() && index == CLEAR_MOCKS) {
             run(global, reset);
         }
     }
